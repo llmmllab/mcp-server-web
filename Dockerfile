@@ -46,12 +46,31 @@ COPY . .
 # Install dependencies
 RUN uv pip install --system .
 
-# Install Playwright browsers
-RUN playwright install chromium
+# Install Playwright browsers AS THE mcp USER, into a path both users can read.
+#
+# Two things were wrong with the previous arrangement, and the second one is
+# silent:
+#
+# 1. `playwright install chromium` ran as root, so the browser landed in
+#    /root/.cache/ms-playwright. /root is drwx------, so once we switch to USER
+#    mcp below the browser is unreachable and Chromium cannot start:
+#      "Executable doesn't exist at /home/mcp/.cache/ms-playwright/..."
+#
+# 2. tools/fetch.py::_render_with_playwright catches every exception and
+#    returns None. So a missing browser does not raise — fetch_page just falls
+#    back to the unrendered HTML and the SPA support silently does nothing.
+#    That is why this went unnoticed for months.
+#
+# PLAYWRIGHT_BROWSERS_PATH pins the install to a world-readable location so it
+# cannot depend on whichever user's $HOME happens to run the install.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 
-# Create non-root user and set ownership
 RUN useradd -m -s /bin/bash mcp && \
-    chown -R mcp:mcp /app
+    chown -R mcp:mcp /app && \
+    mkdir -p "$PLAYWRIGHT_BROWSERS_PATH" && \
+    chown -R mcp:mcp "$PLAYWRIGHT_BROWSERS_PATH" && \
+    su mcp -c "playwright install chromium" && \
+    chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 
 # Switch to non-root user
 USER mcp
